@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Pinterest: Clean Tabs, Move Buttons & Reduce Borders
 // @namespace    http://tampermonkey.net/
-// @version      1.5(1)
-// @description  Убирает вкладки, уменьшает отступы, переносит кнопки, отключает залипание шапки профиля
+// @version      1.7
+// @description  Убирает вкладки, уменьшает отступы, аккуратно переносит кнопки, отключает залипание шапки
 // @author       DeepSeek
 // @match        https://www.pinterest.com/*
 // @match        https://ru.pinterest.com/*
@@ -14,16 +14,14 @@
     'use strict';
 
     // ==========================================
-    // 1. CSS: Отступы, рамки и базовое отключение "залипания"
+    // 1. CSS: Отступы, рамки, отключение залипания и поддержка тем
     // ==========================================
     const css = `
-        /* Уменьшаем общие отступы контейнеров */
         .mainContainer, [data-test-id="main-container"], [data-test-id="profile-content"], [data-test-id="profile-tabs-content"] {
             padding-top: 8px !important;
             padding-bottom: 8px !important;
         }
 
-        /* Уменьшаем отступы у карточек и убираем тени/рамки */
         [data-test-id="pin"], [data-test-id="pinWrapper"], [data-test-id="board-card"] {
             margin-bottom: 8px !important;
             padding: 0 !important;
@@ -39,7 +37,7 @@
 
         hr, [role="separator"] { display: none !important; }
 
-        /* Пытаемся убрать залипание через CSS (на случай если селекторы совпадут) */
+        /* Отключаем залипание шапки */
         [data-test-id="profile-header"],
         [data-test-id="profile-header-info"],
         [data-test-id="profile-tabs"],
@@ -47,6 +45,8 @@
         .profileHeader, .profileTabs {
             position: static !important;
             top: auto !important;
+            /* Поддержка темной/светлой темы */
+            background-color: var(--color-background-default, var(--bg-level-1, transparent)) !important;
         }
     `;
     GM_addStyle(css);
@@ -71,20 +71,21 @@
     }
 
     // ==========================================
-    // 3. JS: Перенос кнопок
+    // 3. JS: Аккуратный перенос кнопок
     // ==========================================
     function moveButtons() {
-        // --- А. Перенос кнопки "Создать" вправо (рядом с "Поделиться профилем") ---
-        const shareBtn = Array.from(document.querySelectorAll('button, div[role="button"]')).find(el =>
+        // --- А. Перенос кнопки "Создать" к "Поделиться профилем" ---
+        const shareBtn = Array.from(document.querySelectorAll('button, div[role="button"]')).find(el => 
             ['Поделиться профилем', 'Share profile'].includes(el.textContent.trim())
         );
-        const createBtn = Array.from(document.querySelectorAll('button, div[role="button"]')).find(el =>
-            ['Создать', 'Create'].includes(el.textContent.trim())
+        const createBtn = Array.from(document.querySelectorAll('button, div[role="button"]')).find(el => 
+            ['Создать', 'Create'].includes(el.textContent.trim()) && el.closest('header')
         );
 
         if (shareBtn && createBtn) {
             const parent = shareBtn.parentElement;
-            if (createBtn.nextElementSibling !== shareBtn) {
+            // Проверяем, что кнопка "Создать" еще НЕ находится рядом с "Поделиться"
+            if (createBtn.nextElementSibling !== shareBtn && !parent.contains(createBtn)) {
                 parent.style.display = 'flex';
                 parent.style.alignItems = 'center';
                 parent.style.gap = '12px';
@@ -92,73 +93,83 @@
             }
         }
 
-        // --- Б. Перенос кнопки Фильтра к вкладкам ("Пины" / "Доски") ---
-        const pinsTab = Array.from(document.querySelectorAll('div, a, button')).find(el =>
-            ['Пины', 'Pins'].includes(el.textContent.trim())
+        // --- Б. Перенос кнопки Фильтра к вкладкам ---
+        const pinsTab = Array.from(document.querySelectorAll('div, a, button')).find(el => 
+            ['Пины', 'Pins'].includes(el.textContent.trim()) && el.closest('div')
         );
 
         if (pinsTab) {
-            let filterBtn = Array.from(document.querySelectorAll('button')).find(btn => {
-                const hasSvg = btn.querySelector('svg');
-                const text = btn.textContent.trim();
-                // Добавили "Группы" на случай, если кнопка фильтра теперь с текстом
-                const isValidText = text === '' || text === 'Группы' || text === 'Groups';
-                const isNotOther = btn !== createBtn && btn !== shareBtn;
-                const rect = btn.getBoundingClientRect();
-                return hasSvg && isValidText && isNotOther && rect.top > 100 && rect.top < 500;
-            });
-
             const tabsContainer = pinsTab.closest('[data-test-id="profile-tabs"]') || pinsTab.parentElement.parentElement;
+            
+            if (tabsContainer) {
+                // Ищем кнопку фильтра СТРОГО по aria-label или по тексту "Группа"
+                let filterBtn = document.querySelector('button[aria-label="Filter"], button[aria-label="Фильтр"], div[aria-label="Filter"], div[aria-label="Фильтр"]');
+                
+                if (!filterBtn) {
+                    filterBtn = Array.from(document.querySelectorAll('button')).find(btn => 
+                        ['Группа', 'Группы', 'Groups'].includes(btn.textContent.trim())
+                    );
+                }
 
-            if (filterBtn && tabsContainer && !tabsContainer.contains(filterBtn)) {
-                const tabsWrapper = tabsContainer.parentElement;
-                tabsWrapper.style.display = 'flex';
-                tabsWrapper.style.alignItems = 'center';
-                tabsContainer.insertAdjacentElement('afterend', filterBtn);
-                filterBtn.style.marginLeft = '16px';
+                if (filterBtn && !tabsContainer.contains(filterBtn)) {
+                    // Делаем контейнер вкладок гибким, чтобы фильтр встал в тот же ряд
+                    const tabsWrapper = tabsContainer.parentElement;
+                    tabsWrapper.style.display = 'flex';
+                    tabsWrapper.style.alignItems = 'center';
+                    tabsWrapper.style.backgroundColor = 'transparent';
+                    
+                    // Вставляем кнопку фильтра сразу после вкладок
+                    tabsContainer.insertAdjacentElement('afterend', filterBtn);
+                    filterBtn.style.marginLeft = '16px';
+                }
             }
         }
     }
 
     // ==========================================
-    // 4. JS: Принудительное отключение залипания (Sticky) для шапки
+    // 4. JS: Принудительное отключение залипания (Sticky)
     // ==========================================
     function unstickHeader() {
-        // Ищем кнопку "Поделиться профилем", чтобы найти контейнер шапки
-        const shareBtn = Array.from(document.querySelectorAll('button, div[role="button"]')).find(el =>
+        const shareBtn = Array.from(document.querySelectorAll('button, div[role="button"]')).find(el => 
             ['Поделиться профилем', 'Share profile'].includes(el.textContent.trim())
         );
-
+        
         if (!shareBtn) return;
 
         let current = shareBtn;
-        // Проходим вверх по DOM-дереву (до 15 уровней), ищем sticky/fixed
         for (let i = 0; i < 15; i++) {
             if (!current || current === document.body) break;
-
             const style = window.getComputedStyle(current);
-            // Если находим sticky или fixed, ломаем его
             if (style.position === 'sticky' || style.position === 'fixed') {
                 current.style.setProperty('position', 'static', 'important');
                 current.style.setProperty('top', 'auto', 'important');
-                current.style.setProperty('z-index', 'auto', 'important');
+                current.style.setProperty('z-index', 'auto', 'important'); 
             }
             current = current.parentElement;
         }
     }
 
     // ==========================================
-    // 5. Запуск и отслеживание изменений
+    // 5. Запуск с защитой от "зацикливания"
     // ==========================================
+    let isProcessing = false;
+
     function runAll() {
+        if (isProcessing) return; // Предотвращает бесконечный цикл мутаций
+        isProcessing = true;
+
         hideTabs();
         moveButtons();
-        unstickHeader(); // Вызываем функцию отключения залипания
+        unstickHeader();
+
+        // Разрешаем скрипту снова реагировать на изменения только через 100мс
+        setTimeout(() => {
+            isProcessing = false;
+        }, 100);
     }
 
     window.addEventListener('DOMContentLoaded', runAll);
 
-    // Наблюдатель за изменениями
     const observer = new MutationObserver(() => {
         window.requestAnimationFrame(runAll);
     });
